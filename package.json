@@ -1,9 +1,11 @@
 {
   "name": "flowscores",
   "private": true,
-  "version": "0.1.8",
+  "version": "0.1.10",
   "type": "module",
   "scripts": {
+    "start": "wasmer run --net .",
+    "dev": "node watch.js",
     "build": "node -e \"import('node:fs').then(({ rmSync }) => rmSync('.webc/flowscores.webc', { force: true }))\" && wasmer package build . --out .webc/flowscores.webc",
     "serve": "wasmer run --net .webc/flowscores.webc",
     "watch": "node watch.js",
