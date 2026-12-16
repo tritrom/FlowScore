@@ -1320,6 +1320,59 @@ function durFromBeats(b){
   return 5; // negra por defecto
 }
 
+function durFromBeatsExact(b){
+  for(const k in DUR_BEATS){
+    if(Math.abs(DUR_BEATS[k] - b) < 1e-6) return parseInt(k);
+  }
+  return null;
+}
+
+// Elimina/recorta notas que se solapan con el rango [beat, beat+dur) para que
+// cada compas mantenga su capacidad metrica (sin figuras encimadas ni que se
+// salgan del compas).
+function clearRange(notes, beat, dur, mBeats){
+  materializeBeats(notes);
+  const end = beat + dur;
+  for(let i = notes.length - 1; i >= 0; i--){
+    const n = notes[i];
+    const nb = (n.beat !== undefined) ? n.beat : beatOf(i, notes);
+    const nd = DUR_BEATS[n.duration] || 0;
+    const ne = nb + nd;
+    // Nota que empieza dentro del rango nuevo (o en el mismo beat) -> se quita.
+    if(nb >= beat - CURSOR_EPS && nb < end - CURSOR_EPS){
+      notes.splice(i, 1);
+      continue;
+    }
+    // Nota previa que se extiende dentro del rango nuevo -> recortar.
+    if(nb < beat - CURSOR_EPS && ne > beat + CURSOR_EPS){
+      const newDur = beat - nb;
+      const fixed = durFromBeatsExact(newDur);
+      if(fixed){
+        n.duration = fixed;
+        n.beat = nb;
+      } else {
+        notes.splice(i, 1);
+      }
+    }
+  }
+  // Seguridad: nada puede cruzar el limite de su compas.
+  for(let i = notes.length - 1; i >= 0; i--){
+    const n = notes[i];
+    const nb = (n.beat !== undefined) ? n.beat : 0;
+    const nd = DUR_BEATS[n.duration] || 0;
+    const barStart = Math.floor(nb / mBeats) * mBeats;
+    const barEnd = barStart + mBeats;
+    if(nb + nd > barEnd + CURSOR_EPS){
+      const fit = durFromBeatsExact(barEnd - nb);
+      if(fit && barEnd - nb > CURSOR_EPS){
+        n.duration = fit;
+      } else {
+        notes.splice(i, 1);
+      }
+    }
+  }
+}
+
 // Devuelve el índice de la celda en la posición rítmica `targetBeat`, creando una
 // celda de destino vacía (isEmpty) si aún no existe. Respeta la métrica: el array
 // se mantiene ordenado por beat.
@@ -1330,7 +1383,17 @@ function advanceCursorToBeat(targetBeat, notes){
   if(idx < notes.length && Math.abs(beatOf(idx, notes) - targetBeat) < EPS){
     return idx;
   }
-  notes.splice(idx, 0, {midi:0, duration:durFromBeats(measureBeats(project.compas)), staffPos:4, accidental:0, isEmpty:true, beat: targetBeat});
+  const mBeats = measureBeats(project.compas);
+  const barStart = Math.floor(targetBeat / mBeats) * mBeats;
+  const space = Math.max(0, (barStart + mBeats) - targetBeat);
+  let dur = durFromBeatsExact(space);
+  if(!dur){
+    // elegir la figura estandar mas grande que quepa en el espacio restante
+    let bestK = null, bestD = 0;
+    for(const k in DUR_BEATS){ const v = DUR_BEATS[k]; if(v <= space + CURSOR_EPS && v > bestD){ bestD = v; bestK = parseInt(k); } }
+    dur = bestK || 5;
+  }
+  notes.splice(idx, 0, {midi:0, duration:dur, staffPos:4, accidental:0, isEmpty:true, beat: targetBeat});
   return idx;
 }
 
@@ -1386,15 +1449,30 @@ function cursorLayout(b){
 
 function addNote(duration){
   const notes = getNotes();
-  const d = DUR_BEATS[duration] || 4;
+  let d = DUR_BEATS[duration] || 4;
   const mBeats = measureBeats(project.compas);
   let beat = cursorBeat;
-  const compStart = Math.floor(beat / mBeats) * mBeats;
-  // Respetar la métrica: si la figura cruza el borde del compás, se reubica al
-  // inicio del siguiente compás (nunca se dibuja cruzando la barra de compás).
+  let compStart = Math.floor(beat / mBeats) * mBeats;
+  // Respetar la metrica: si la figura cruza el borde del compas, se reubica al
+  // inicio del siguiente compas (nunca se dibuja cruzando la barra de compas).
   if(beat + d > compStart + mBeats + CURSOR_EPS){
     beat = compStart + mBeats;
   }
+  // Si no cabe entera en el compas destino, ajustarla al espacio disponible.
+  compStart = Math.floor(beat / mBeats) * mBeats;
+  const space = (compStart + mBeats) - beat;
+  if(d > space + CURSOR_EPS){
+    const fit = durFromBeatsExact(space);
+    if(fit){ d = space; duration = fit; }
+    else {
+      let bestK = null, bestD = 0;
+      for(const k in DUR_BEATS){ const v = DUR_BEATS[k]; if(v <= space + CURSOR_EPS && v > bestD){ bestD = v; bestK = parseInt(k); } }
+      if(bestK){ d = bestD; duration = bestK; } else { return; }
+    }
+  }
+  if(d <= CURSOR_EPS) return;
+  // Quitar/recortar notas que se solapan para que el compas no se desborde.
+  clearRange(notes, beat, d, mBeats);
   const midi = posToMidi(cursorStaffPos);
   const finalMidi = Math.max(0, Math.min(127, midi + accidental));
   const idx = advanceCursorToBeat(beat, notes);
@@ -1410,8 +1488,8 @@ function addNote(duration){
   saveProjects(getProjects().map((p,i)=>i===projIdx?project:p));
   draw();
 
-  // Avance rítmico: mover el cursor a la siguiente posición rítmica según la
-  // duración de la figura escrita, respetando la métrica del compás.
+  // Avance ritmico: mover el cursor a la siguiente posicion ritmica segun la
+  // duracion de la figura escrita, respetando la metrica del compas.
   cursorBeat = beat + d;
   const maxBeat = (totalBars() - 1) * mBeats;
   if(cursorBeat > maxBeat) cursorBeat = maxBeat;
