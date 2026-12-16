@@ -6,7 +6,8 @@
   "scripts": {
     "start": "wasmer run --net .",
     "dev": "node watch.js",
-    "build": "node -e \"import('node:fs').then(({ rmSync }) => rmSync('.webc/flowscores.webc', { force: true }))\" && wasmer package build . --out .webc/flowscores.webc",
+    "build": "node -e \"console.log('Static site: no build step required.')\"",
+    "build:webc": "node -e \"import('node:fs').then(({ rmSync }) => rmSync('.webc/flowscores.webc', { force: true }))\" && wasmer package build . --out .webc/flowscores.webc",
     "serve": "wasmer run --net .webc/flowscores.webc",
     "watch": "node watch.js",
     "watch:deploy": "node watch.js --deploy",
